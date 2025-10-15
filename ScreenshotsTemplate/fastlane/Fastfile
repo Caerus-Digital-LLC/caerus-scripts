@@ -1,0 +1,81 @@
+default_platform(:ios)
+
+platform :ios do
+  desc "Generate screenshots using UI tests"
+  lane :screenshots do
+    # Auto-update simulators from Xcode
+    UI.message("🔄 Updating simulator list from Xcode...")
+    sh("../update_simulators.sh")
+
+    # Configuration - Add your simulators here
+    # Format: { name: "Display Name", id: "Simulator UUID" }
+    # To find simulator IDs: xcrun simctl list devices
+    simulators = [
+    { name: "2_AS_IPHONE_6.3", id: "5E4A6BF3-0A1C-4EE6-80DA-52C1BA2E6450"},
+    { name: "3_AS_IPHONE_6.5", id: "E7968FBA-7EDA-4043-97A2-3AB663C0A5A5"},
+    { name: "4_AS_IPHONE_6.9", id: "089925E0-FD48-4EC4-870A-9F8C748E893C"},
+   ]
+
+    # Create screenshots directory
+    sh("mkdir -p ../screenshots")
+
+    # Process each simulator
+    simulators.each_with_index do |simulator, index|
+      UI.header("📱 Processing #{simulator[:name]} (#{index + 1}/#{simulators.length})")
+
+      # Boot the simulator
+      sh("xcrun simctl boot #{simulator[:id]} || true")
+
+      # Build and test with result bundle
+      result_bundle_path = "../test_output_#{simulator[:id]}.xcresult"
+      sh("rm -rf #{result_bundle_path}")
+
+      # Run UI tests using xcodebuild directly
+      UI.message("Running UI tests on #{simulator[:name]}...")
+      sh("xcodebuild \
+        -project ../DiscoTime.xcodeproj \
+        -scheme DiscoTimeUITests \
+        -sdk iphonesimulator \
+        -destination 'platform=iOS Simulator,id=#{simulator[:id]}' \
+        -resultBundlePath #{result_bundle_path} \
+        test")
+
+      # Extract screenshots from xcresult bundle
+      UI.message("Extracting screenshots from test results...")
+      temp_dir = "../screenshots_temp_#{simulator[:id]}"
+      sh("rm -rf #{temp_dir}")
+      sh("xcparse screenshots #{result_bundle_path} #{temp_dir}")
+
+      # Create device-specific directory
+      device_dir = "../screenshots/#{simulator[:name]}"
+      sh("mkdir -p '#{device_dir}'")
+
+      # Rename and move screenshots to device folder
+      UI.message("Moving screenshots to #{simulator[:name]} folder...")
+      Dir.glob("#{temp_dir}/*.png").each do |file|
+        basename = File.basename(file)
+        # Extract the screenshot name (e.g., "01-Launch" from "01-Launch_0_UUID.png")
+        if basename =~ /^(.+?)_\d+_[A-F0-9\-]+\.png$/i
+          screenshot_name = $1
+          # Create clean filename without device name (folder already identifies device)
+          new_name = "#{screenshot_name}.png"
+          new_path = "#{device_dir}/#{new_name}"
+
+          UI.message("  #{basename} -> #{simulator[:name]}/#{new_name}")
+          sh("mv '#{file}' '#{new_path}'")
+        end
+      end
+
+      # Clean up temp directory and result bundle
+      sh("rm -rf #{temp_dir}")
+      sh("rm -rf #{result_bundle_path}")
+
+      # Shutdown simulator to free resources
+      sh("xcrun simctl shutdown #{simulator[:id]} || true")
+
+      UI.success("✅ Completed #{simulator[:name]}")
+    end
+
+    UI.success("🎉 All screenshots saved to screenshots/ directory")
+  end
+end
